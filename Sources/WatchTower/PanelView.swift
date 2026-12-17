@@ -186,11 +186,15 @@ struct PanelFooter: View {
                 Spacer()
                 if !state.purging {
                     let purgeable = store.purgeable
+                    let picked = state.purgeSelection.intersection(purgeable.map(\.id))
+                    // With nothing picked, suggest everything except sessions you haven't used yet.
+                    let suggested = Set(purgeable.filter { store.status(of: $0) != .ready }.map(\.id))
+                    let selection = picked.isEmpty ? suggested : picked
                     Button {
-                        state.purgeSelection = Set(purgeable.map(\.id))
+                        state.purgeSelection = selection
                         state.purging = true
                     } label: {
-                        Label("Purge (\(purgeable.count))", systemImage: "trash")
+                        Label(selection.isEmpty ? "Purge" : "Purge (\(selection.count))", systemImage: "trash")
                     }
                     .controlSize(.small)
                     .disabled(purgeable.isEmpty)
@@ -292,6 +296,15 @@ struct SessionRow: View {
     private var isExpanded: Bool { state.expandedID == session.id }
     private var isSelected: Bool { state.selectedID == session.id }
     private var isHovered: Bool { state.hoveredID == session.id }
+    private var isPicked: Bool { status.purgeable && state.purgeSelection.contains(session.id) }
+
+    private var statusIcon: some View {
+        Image(systemName: isPicked ? "checkmark.circle.fill" : status.symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundColor(isPicked ? .accentColor : status.color)
+            .frame(width: 18)
+            .padding(.top, 1)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -355,11 +368,20 @@ struct SessionRow: View {
 
     private var summary: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: status.symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(status.color)
-                .frame(width: 18)
-                .padding(.top, 1)
+            if status.purgeable {
+                Button {
+                    state.purgeSelection.formSymmetricDifference([session.id])
+                } label: {
+                    statusIcon
+                        .frame(width: 22, height: 26, alignment: .top)
+                        .contentShape(Rectangle())
+                        .padding(.horizontal, -2)
+                }
+                .buttonStyle(.plain)
+                .help(isPicked ? "Deselect" : "Select for Purge")
+            } else {
+                statusIcon
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 titleLine
@@ -723,7 +745,10 @@ struct PurgeView: View {
             }
 
             HStack {
-                Button("Cancel") { state.purging = false }
+                Button("Cancel") {
+                    state.purgeSelection = []
+                    state.purging = false
+                }
                     .disabled(state.purgeInProgress)
                 Spacer()
                 if state.purgeInProgress {

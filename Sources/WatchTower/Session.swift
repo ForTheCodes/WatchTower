@@ -179,7 +179,7 @@ enum DisplayStatus {
     /// Offered by Purge.
     var purgeable: Bool {
         switch self {
-        case .finished, .ended, .errored: return true
+        case .ready, .finished, .ended, .errored: return true
         default: return false
         }
     }
@@ -202,7 +202,7 @@ enum DisplayStatus {
         case .needsApproval: return "hand.raised.fill"
         case .errored: return "exclamationmark.octagon.fill"
         case .looping: return "arrow.triangle.2.circlepath"
-        case .finished: return "checkmark.circle.fill"
+        case .finished: return "circle"   // not a checkmark: that means selected for Purge
         case .quiet: return "moon.zzz.fill"
         case .working: return "gearshape.2.fill"
         case .ready: return "circle"

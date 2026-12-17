@@ -102,7 +102,7 @@ Check the command shown before you approve, just as you would in Terminal. **App
 
 **Start a new session:** click **+** in the header and pick a recent project, or **Choose Folder…**. Terminal opens a new tab (or window) and runs `claude` there.
 
-**Purge:** **Purge (N)** in the footer lists finished, ended and crashed sessions. Untick any you want to keep, then click **Close N tabs**. Watch Tower ends Claude in each one and closes the tab. A tab where something else is running (a dev server, ssh, a suspended job) is left open. Your conversations aren't deleted, so `claude --resume` can still bring any of them back.
+**Purge:** Click the status icon on a ready, finished, ended or crashed session to select it, then click **Purge** in the footer. With nothing selected, Purge suggests all finished, ended and crashed sessions. Untick any you want to keep, then click **Close N tabs**. Watch Tower ends Claude in each one and closes the tab. A tab where something else is running (a dev server, ssh, a suspended job) is left open. Your conversations aren't deleted, so `claude --resume` can still bring any of them back.
 
 ---
 

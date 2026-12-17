@@ -301,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await self.store.purge(ids: ids)
             self.panelState.purgeInProgress = false
             self.panelState.purging = false
+            self.panelState.purgeSelection = []
         }
     }
 
