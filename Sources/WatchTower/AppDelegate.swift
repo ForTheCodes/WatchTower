@@ -189,8 +189,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Re-reads the session just before typing into its tab. Returns nil (and says why) if the
+    /// keys could go to a shell, another program or a different prompt than the one you saw.
+    private func sessionSafeToType(_ shown: Session) -> Session? {
+        store.drainEvents?()
+        guard let current = store.session(withID: shown.id), current.sessionID == shown.sessionID else {
+            store.flash("That session has changed. Check the tab.")
+            return nil
+        }
+        guard store.isClaudeInFront(current) else {
+            store.flash("Nothing was sent: Claude isn't in the foreground of \(current.displayName)'s tab. Check the tab.", seconds: 10)
+            return nil
+        }
+        return current
+    }
+
     private func approve(_ session: Session) {
-        guard let tty = session.tty else { return }
+        guard let current = sessionSafeToType(session), let tty = current.tty else { return }
+        guard current.state == .needsApproval, current.approvalBlocker == nil,
+              current.approvalToken == session.approvalToken, current.pendingCalls == session.pendingCalls else {
+            store.flash("Nothing was sent: the request changed. Check the tab.", seconds: 10)
+            return
+        }
+        // One press per prompt.
+        store.update(current.id) { $0.approvalToken = nil }
         Task { [weak self] in
             let ok = await TerminalBridge.sendText("", tty: tty)
             if ok {
@@ -202,7 +224,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func deny(_ session: Session) {
-        guard let tty = session.tty else { return }
+        guard let current = sessionSafeToType(session), let tty = current.tty else { return }
+        guard current.state == .needsApproval else {
+            store.flash("Nothing was sent: Claude is no longer asking for permission.")
+            return
+        }
         panel?.hide()
         Task { [weak self] in
             let ok = await TerminalBridge.pressEscape(tty: tty)
@@ -216,7 +242,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func reply(_ session: Session, _ text: String) {
-        guard let tty = session.tty else { return }
+        guard let current = sessionSafeToType(session), let tty = current.tty else {
+            panelState.replyText = text   // keep what you wrote
+            return
+        }
+        guard current.state != .needsApproval else {
+            panelState.replyText = text
+            store.flash("Nothing was sent: Claude is asking for permission. Approve or deny first.")
+            return
+        }
         Task { [weak self] in
             let ok = await TerminalBridge.sendText(text, tty: tty)
             if ok {

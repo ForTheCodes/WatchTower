@@ -138,6 +138,11 @@ enum TerminalBridge {
                     continuation.resume(returning: .failure(ScriptError(message: error.localizedDescription)))
                     return
                 }
+                // A hung osascript would otherwise block tab checks until relaunch. Generous,
+                // because the first run can sit behind the macOS Automation prompt.
+                let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: timeout)
+                defer { timeout.cancel() }
                 let out = outPipe.fileHandleForReading.readDataToEndOfFile()
                 let err = errPipe.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()

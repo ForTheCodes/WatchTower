@@ -90,7 +90,7 @@ The **footer** shows today's total tokens across all sessions, plus a dollar est
 - **Approve** answers Claude's prompt with its highlighted option, *Yes*.
 - **Deny…** takes you to the tab and presses Esc, so you can tell Claude what to do instead.
 
-Check the command shown before you approve, just as you would in Terminal.
+Check the command shown before you approve, just as you would in Terminal. **Approve** is disabled when several tool calls are pending or the request is too long to show, and nothing is typed into a tab unless Claude is in the foreground there.
 
 **Show details:** click the ⌄ arrow on a row (or press → when it's selected). Details include:
 - **Message box:** type a reply and press Return. Watch Tower types it into that tab for you. If Claude is busy, your message waits until its next turn.
@@ -102,7 +102,7 @@ Check the command shown before you approve, just as you would in Terminal.
 
 **Start a new session:** click **+** in the header and pick a recent project, or **Choose Folder…**. Terminal opens a new tab (or window) and runs `claude` there.
 
-**Purge:** **Purge (N)** in the footer lists finished, ended and crashed sessions. Untick any you want to keep, then click **Close N tabs**. Watch Tower ends Claude in each one and closes the tab. Nothing is deleted from disk, so `claude --resume` can still bring any of them back.
+**Purge:** **Purge (N)** in the footer lists finished, ended and crashed sessions. Untick any you want to keep, then click **Close N tabs**. Watch Tower ends Claude in each one and closes the tab. A tab where something else is running (a dev server, ssh, a suspended job) is left open. Your conversations aren't deleted, so `claude --resume` can still bring any of them back.
 
 ---
 
@@ -116,7 +116,7 @@ Check the command shown before you approve, just as you would in Terminal.
 3. In **Settings → Alerts**, turn on *Send alerts to my phone* and enter the same topic. Leave the server as `https://ntfy.sh`.
 4. Click **Send a test to my phone**.
 
-By default your phone is only alerted after 5 minutes without keyboard or mouse use, so it stays quiet while you're at your desk. Phone alerts only say which session needs you, never commands or file names.
+By default your phone is only alerted after 5 minutes without keyboard or mouse use, so it stays quiet while you're at your desk. Phone alerts include the session name (by default the project folder name), but never prompts, commands or file contents.
 
 ---
 
@@ -172,4 +172,4 @@ tccutil reset Accessibility local.watchtower.WatchTower
 - **Hooks:** each claude session runs `~/.watchtower/hook.sh` on events such as prompt sent, tool used, needs permission, finished and ended. The script records which tab and process the event came from in a tiny file, then exits immediately. It can't block or change what Claude does, and it does nothing while Watch Tower isn't running.
 - **Tokens and context** come from the transcripts Claude Code already keeps in `~/.claude/projects`. **Git status** comes from `git status`. **CPU and memory** come from `ps`.
 - **Terminal control:** Watch Tower uses AppleScript to select tabs and type text, and System Events to press keys.
-- **Your data** stays on your Mac, in `~/.watchtower` (session state, daily history). The only thing that ever leaves it is the short phone alert, and only if you turn phone alerts on.
+- **Your data** stays on your Mac, in `~/.watchtower` (session state, and daily history that's deleted after 30 days). The only thing that ever leaves it is the short phone alert, and only if you turn phone alerts on.

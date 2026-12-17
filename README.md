@@ -150,7 +150,7 @@ The full guide is in **[HOW_TO_USE.md](HOW_TO_USE.md)**: every feature, phone al
 
 ### Privacy
 
-Everything stays on your Mac, in `~/.watchtower`. There's no analytics, no account and no network access, apart from phone alerts if you turn them on. Those only say *which* session needs you, never commands, prompts or file names.
+Everything stays on your Mac, in `~/.watchtower`. There's no analytics, no account and no network access, apart from phone alerts if you turn them on. Those include the session name (by default the project folder name), but never prompts, commands or file contents. Daily history is deleted after 30 days.
 
 ---
 

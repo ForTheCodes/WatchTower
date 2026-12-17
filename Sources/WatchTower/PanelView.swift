@@ -508,16 +508,28 @@ struct ApprovalBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(session.pendingTool ?? "Claude is asking for permission")
-                .font(.system(size: 11, design: .monospaced))
-                .lineLimit(5)
-                .padding(7)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.16)))
+            ScrollView {
+                Text(requestText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 140)
+            .fixedSize(horizontal: false, vertical: requestText.count < 300 && !requestText.contains("\n"))
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.16)))
+            if let blocker = session.approvalBlocker {
+                Text(blocker)
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 8) {
                 Button { actions.approve(session) } label: {
                     Label("Approve", systemImage: "checkmark")
                 }
+                .disabled(session.approvalBlocker != nil)
                 .help("Answers Claude's prompt with its highlighted option (Yes)")
                 Button { actions.deny(session) } label: {
                     Label("Deny…", systemImage: "xmark")
@@ -528,6 +540,12 @@ struct ApprovalBox: View {
             .controlSize(.small)
         }
         .padding(.leading, 28)
+    }
+
+    private var requestText: String {
+        let calls = session.pendingCalls ?? []
+        if calls.isEmpty { return session.pendingTool ?? "Claude is asking for permission" }
+        return calls.map(\.text).joined(separator: "\n\n")
     }
 }
 
@@ -589,8 +607,8 @@ struct SessionDetails: View {
     private func send() {
         let text = state.replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canReply, !text.isEmpty else { return }
-        actions.reply(session, text)
         state.replyText = ""
+        actions.reply(session, text)
     }
 
     private var usage: some View {

@@ -108,7 +108,7 @@ struct AlertSettings: View {
                     .disabled(!settings.phoneOnlyWhenAway)
                 Button("Send a test to my phone", action: actions.testPhone)
                     .disabled(settings.phoneTopic.trimmingCharacters(in: .whitespaces).isEmpty)
-                Text("Install the free ntfy app on your phone and subscribe to the same topic. Anyone who knows a topic name on ntfy.sh can read it, so pick something hard to guess. Phone alerts only say which session needs you, never commands or file names.")
+                Text("Install the free ntfy app on your phone and subscribe to the same topic. Anyone who knows a topic name on ntfy.sh can read it, so pick something hard to guess. Phone alerts include the session name (by default the project folder name), but never prompts, commands or file contents.")
                     .font(.caption).foregroundColor(.secondary)
             }
         }

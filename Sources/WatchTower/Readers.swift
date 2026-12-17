@@ -23,7 +23,8 @@ enum Shell {
 
 struct TranscriptDelta {
     var newOffset: UInt64
-    var committedByDay: [String: TokenUsage] = [:]
+    var restarted = false
+    var committed: [(id: String, day: String, usage: TokenUsage)] = []
     var pendingID: String?
     var pendingUsage: TokenUsage
     var pendingDay: String?
@@ -43,6 +44,12 @@ enum TranscriptReader {
         let start = size < offset ? 0 : offset   // the file was replaced: start over
         var delta = TranscriptDelta(newOffset: start, pendingID: pendingID,
                                     pendingUsage: pendingUsage, pendingDay: pendingDay)
+        if size < offset {
+            delta.restarted = true
+            delta.pendingID = nil
+            delta.pendingUsage = TokenUsage()
+            delta.pendingDay = nil
+        }
         guard size > start else { return delta }
 
         do { try handle.seek(toOffset: start) } catch { return nil }
@@ -72,8 +79,8 @@ enum TranscriptReader {
             if id == delta.pendingID {
                 delta.pendingUsage = tokens
             } else {
-                if delta.pendingID != nil, let pendingDay = delta.pendingDay {
-                    delta.committedByDay[pendingDay, default: TokenUsage()] += delta.pendingUsage
+                if let finishedID = delta.pendingID, let pendingDay = delta.pendingDay {
+                    delta.committed.append((finishedID, pendingDay, delta.pendingUsage))
                 }
                 delta.pendingID = id
                 delta.pendingUsage = tokens
@@ -127,9 +134,30 @@ enum ProcessTree {
 // MARK: - Git
 
 enum GitReader {
+    /// The real git binary. /usr/bin/git is a shim that execs another program, which the sandbox would block.
+    private static let gitPath: String? = Shell.run("/usr/bin/xcrun", ["-f", "git"])?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+
+    /// A repository's own config can tell `git status` to run programs (core.fsmonitor, clean filters
+    /// and others), and we run it in directories we don't control. So git gets a sandbox in which it
+    /// can't run anything but itself, write files or use the network.
+    private static let sandboxProfile = """
+        (version 1)
+        (allow default)
+        (deny network*)
+        (deny file-write*)
+        (allow file-write* (literal "/dev/null"))
+        (deny process-exec*)
+        (allow process-exec (literal (param "GIT")))
+        """
+
     static func info(for path: String) -> GitInfo? {
-        guard FileManager.default.fileExists(atPath: path),
-              let output = Shell.run("/usr/bin/git", ["-C", path, "status", "--porcelain=v1", "-b"]) else { return nil }
+        guard FileManager.default.fileExists(atPath: path), let git = gitPath, !git.isEmpty,
+              let output = Shell.run("/usr/bin/sandbox-exec", [
+                  "-D", "GIT=\(git)", "-p", sandboxProfile,
+                  git, "-c", "core.fsmonitor=false", "--no-optional-locks", "-C", path,
+                  "status", "--porcelain=v1", "-b", "--ignore-submodules=all",
+              ]) else { return nil }
         let lines = output.split(whereSeparator: \.isNewline)
         guard let first = lines.first, first.hasPrefix("## ") else { return nil }
 

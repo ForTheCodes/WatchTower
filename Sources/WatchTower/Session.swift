@@ -77,12 +77,19 @@ struct ActivityItem: Codable, Equatable, Identifiable {
     }
 }
 
+/// A tool call that has started and not finished, so it may be what Claude is asking about.
+struct PendingCall: Codable, Equatable {
+    var id: String
+    var text: String
+}
+
 /// One claude session, keyed by the Terminal tab it runs in.
 struct Session: Identifiable, Codable, Equatable {
     var id: String
     var sessionID: String
     var tty: String?
     var claudePID: Int32? = nil
+    var claudePIDStart: Double? = nil        // when that process started, to detect a reused pid
     var cwd: String
     var state: SessionState
     var lastEventAt: Date
@@ -98,6 +105,8 @@ struct Session: Identifiable, Codable, Equatable {
 
     // What Claude is doing.
     var pendingTool: String? = nil          // the command or file waiting for approval
+    var pendingCalls: [PendingCall]? = nil
+    var approvalToken: String? = nil         // identifies the permission prompt the Approve button is for
     var activity: [ActivityItem] = []
     var recentToolKeys: [String] = []
     var looping = false
@@ -128,6 +137,18 @@ struct Session: Identifiable, Codable, Equatable {
     }
 
     var totalTokens: TokenUsage { tokens + pendingUsage }
+
+    static let maxApprovalLength = 20_000
+
+    /// Why this session can't be approved from the panel, or nil if it can.
+    var approvalBlocker: String? {
+        let calls = pendingCalls ?? []
+        if calls.count > 1 { return "Several tool calls are pending, so check which one Claude is asking about in the tab." }
+        guard let call = calls.first else { return "Watch Tower doesn't know what Claude is asking for. Check the tab." }
+        if call.text.count > Self.maxApprovalLength { return "This request is too long to show in full. Review it in the tab." }
+        if approvalToken == nil { return "Already answered, or the request changed. Check the tab." }
+        return nil
+    }
 }
 
 /// How a session is shown: the stored state plus states that depend on the clock or on patterns.

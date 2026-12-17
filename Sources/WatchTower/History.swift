@@ -12,6 +12,8 @@ struct DayEntry: Codable {
 /// Stores DayEntries in ~/.watchtower/history/<yyyy-MM-dd>.json.
 @MainActor
 final class HistoryStore {
+    static let retentionDays = 30
+
     private var cache: [String: [DayEntry]] = [:]
     private var dirty: Set<String> = []
     private var dir: URL { HookInstaller.baseDir.appendingPathComponent("history", isDirectory: true) }
@@ -28,13 +30,38 @@ final class HistoryStore {
         return cache[day] ?? []
     }
 
+    /// Makes what's on disk private to this user and deletes days past the retention limit.
+    func secureAndPrune() {
+        let fm = FileManager.default
+        let base = HookInstaller.baseDir
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        for url in [base, dir] { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path) }
+        let state = base.appendingPathComponent("state-v2.json")
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: state.path)
+
+        let cutoff = DayKey.string(for: Date().addingTimeInterval(-Double(Self.retentionDays) * 86400))
+        for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
+            guard name.range(of: #"^\d{4}-\d{2}-\d{2}\.json$"#, options: .regularExpression) != nil else { continue }
+            let url = dir.appendingPathComponent(name)
+            let day = String(name.dropLast(5))
+            if day < cutoff {
+                try? fm.removeItem(at: url)
+                cache[day] = nil
+            } else {
+                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
+        }
+    }
+
     func flush() {
         guard !dirty.isEmpty else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         for key in dirty {
             if let data = try? encoder.encode(cache[key] ?? []) {
-                try? data.write(to: dir.appendingPathComponent("\(key).json"), options: .atomic)
+                let url = dir.appendingPathComponent("\(key).json")
+                try? data.write(to: url, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             }
         }
         dirty.removeAll()

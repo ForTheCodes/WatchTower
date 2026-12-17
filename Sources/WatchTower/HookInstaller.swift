@@ -133,7 +133,8 @@ enum HookInstaller {
             withJSONObject: root,
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
-        try data.write(to: settingsURL, options: .atomic)
+        // Write through a symlink (dotfiles setups) instead of replacing it with a regular file.
+        try data.write(to: settingsURL.resolvingSymlinksInPath(), options: .atomic)
     }
 
     // MARK: - The hook script

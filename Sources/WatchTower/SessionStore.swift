@@ -43,12 +43,14 @@ final class SessionStore: ObservableObject {
     private var transcriptBusy: Set<String> = []
     private var lastTranscriptRead: [String: Date] = [:]
     private var lastBadge = -1
+    private var countedMessages: [String: String] = [:]   // message id -> day, already in the ledger
     private var stateURL: URL { HookInstaller.baseDir.appendingPathComponent("state-v2.json") }
 
     private struct Persisted: Codable {
         var sessions: [Session]
         var tokenLedger: [String: TokenUsage]
         var recentProjects: [String]
+        var countedMessages: [String: String]?
     }
 
     init(settings: AppSettings) {
@@ -56,6 +58,7 @@ final class SessionStore: ObservableObject {
     }
 
     func start() {
+        history.secureAndPrune()
         load()
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -139,7 +142,10 @@ final class SessionStore: ObservableObject {
     var todayTokens: TokenUsage {
         let today = DayKey.today
         var total = tokenLedger[today] ?? TokenUsage()
-        for s in sessions where s.pendingDay == today { total += s.pendingUsage }
+        for s in sessions where s.pendingDay == today {
+            if let id = s.pendingMessageID, countedMessages[id] != nil { continue }
+            total += s.pendingUsage
+        }
         return total
     }
 
@@ -186,10 +192,23 @@ final class SessionStore: ObservableObject {
             }
         }
         if !cwd.isEmpty { s.cwd = cwd; rememberProject(cwd) }
-        if let pid = event.pid { s.claudePID = pid }
+        if let pid = event.pid {
+            // Only a fresh event proves the pid still belongs to the process that sent it.
+            if Date().timeIntervalSince(event.time) < 120 {
+                s.claudePIDStart = ProcessUtil.startTime(pid)
+            } else if s.claudePID != pid {
+                s.claudePIDStart = nil
+            }
+            s.claudePID = pid
+        }
         if let path = p["transcript_path"] as? String, !path.isEmpty, s.transcriptPath != path {
+            if let id = s.pendingMessageID, let day = s.pendingDay { count(id, day, s.pendingUsage) }
             s.transcriptPath = path
             s.transcriptOffset = 0
+            s.tokens = TokenUsage()
+            s.pendingMessageID = nil
+            s.pendingUsage = TokenUsage()
+            s.pendingDay = nil
         }
         s.lastEventAt = max(s.lastEventAt, event.time)
 
@@ -214,6 +233,8 @@ final class SessionStore: ObservableObject {
         case "SessionStart":
             move(to: .ready)
             s.detail = nil
+            s.pendingCalls = nil
+            s.approvalToken = nil
             readTranscript = true
         case "UserPromptSubmit":
             move(to: .working)
@@ -227,9 +248,13 @@ final class SessionStore: ObservableObject {
             s.looping = false
             s.recentToolKeys = []
             s.pendingTool = nil
+            s.pendingCalls = nil
+            s.approvalToken = nil
             readTranscript = true
         case "PreToolUse":
             move(to: .working)
+            s.approvalToken = nil
+            s.pendingCalls = (s.pendingCalls ?? []) + [Self.pendingCall(p)]
             let tool = p["tool_name"] as? String ?? "a tool"
             let input = p["tool_input"] as? [String: Any]
             let description = Self.describeTool(tool, input)
@@ -259,6 +284,9 @@ final class SessionStore: ObservableObject {
             move(to: .working)
             s.detail = "Thinking…"
             s.pendingTool = nil
+            s.approvalToken = nil
+            let finishedID = Self.pendingCall(p).id
+            if let i = s.pendingCalls?.firstIndex(where: { $0.id == finishedID }) { s.pendingCalls?.remove(at: i) }
             readTranscript = true
         case "PreCompact":
             move(to: .working)
@@ -269,6 +297,7 @@ final class SessionStore: ObservableObject {
             let type = p["notification_type"] as? String ?? ""
             if type == "permission_prompt" || message.localizedCaseInsensitiveContains("permission") {
                 move(to: .needsApproval)
+                s.approvalToken = UUID().uuidString
                 s.detail = message.isEmpty ? "Waiting for your approval" : message
                 log(.approval, s.pendingTool ?? s.detail ?? "Waiting for approval")
                 record("approval", s.pendingTool ?? message)
@@ -285,6 +314,8 @@ final class SessionStore: ObservableObject {
             move(to: .finished)
             s.detail = "Waiting for your next message"
             s.pendingTool = nil
+            s.pendingCalls = nil
+            s.approvalToken = nil
             s.looping = false
             log(.finished, "Finished its turn")
             record("finished", s.lastPrompt ?? "")
@@ -294,6 +325,8 @@ final class SessionStore: ObservableObject {
             move(to: .ended)
             s.detail = "Claude exited"
             s.pendingTool = nil
+            s.pendingCalls = nil
+            s.approvalToken = nil
             log(.note, "Claude exited")
             readTranscript = true
             forceTranscript = true
@@ -333,6 +366,19 @@ final class SessionStore: ObservableObject {
         recentProjects.removeAll { $0 == path }
         recentProjects.insert(path, at: 0)
         if recentProjects.count > 10 { recentProjects.removeLast(recentProjects.count - 10) }
+    }
+
+    /// The full, untruncated description of a tool call, for the approval card.
+    static func pendingCall(_ payload: [String: Any]) -> PendingCall {
+        let tool = payload["tool_name"] as? String ?? "a tool"
+        let input = payload["tool_input"] as? [String: Any] ?? [:]
+        let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
+        let json = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        var text = "\(tool): \(json)"
+        if let command = input["command"] as? String { text = "\(tool): \(command)" }
+        let id = payload["tool_use_id"] as? String ?? "\(tool):\(json)"
+        // Keep one character past the limit so approvalBlocker can tell it was too long.
+        return PendingCall(id: String(id.prefix(500)), text: String(text.prefix(Session.maxApprovalLength + 1)))
     }
 
     static func describeTool(_ tool: String, _ input: [String: Any]?) -> String {
@@ -377,9 +423,10 @@ final class SessionStore: ObservableObject {
               sessions[index].transcriptOffset == expectedOffset else { return }
 
         var s = sessions[index]
-        for (day, usage) in delta.committedByDay {
-            tokenLedger[day, default: TokenUsage()] += usage
-            s.tokens += usage
+        if delta.restarted { s.tokens = TokenUsage() }
+        for message in delta.committed {
+            count(message.id, message.day, message.usage)
+            s.tokens += message.usage
         }
         s.transcriptOffset = delta.newOffset
         s.pendingMessageID = delta.pendingID
@@ -390,12 +437,20 @@ final class SessionStore: ObservableObject {
         sessions[index] = s
     }
 
+    /// Adds a finished reply to the daily totals once. Resumed sessions repeat old replies in a new transcript.
+    private func count(_ id: String, _ day: String, _ usage: TokenUsage) {
+        guard countedMessages[id] == nil else { return }
+        countedMessages[id] = day
+        tokenLedger[day, default: TokenUsage()] += usage
+    }
+
     // MARK: - Periodic check
 
     private func tick() {
         now = Date()
         drainEvents?()
         tickCount += 1
+        if tickCount % 900 == 0 { history.secureAndPrune() }   // about hourly
         quietCheck()
         updateBadge()
         sample()
@@ -461,7 +516,7 @@ final class SessionStore: ObservableObject {
 
         func claudeGone(_ s: Session) -> Bool {
             guard let pid = s.claudePID else { return true }
-            return !ProcessUtil.isClaudeRunning(pid)
+            return !ProcessUtil.isClaudeRunning(pid, startedAt: s.claudePIDStart)
         }
 
         switch result {
@@ -485,7 +540,7 @@ final class SessionStore: ObservableObject {
         for i in sessions.indices {
             guard let pid = sessions[i].claudePID,
                   sessions[i].state != .ended, sessions[i].state != .errored,
-                  !ProcessUtil.isClaudeRunning(pid) else { continue }
+                  !ProcessUtil.isClaudeRunning(pid, startedAt: sessions[i].claudePIDStart) else { continue }
             sessions[i].state = .errored
             sessions[i].stateSince = Date()
             sessions[i].detail = "Claude stopped without ending the session"
@@ -526,30 +581,57 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    /// True if text or keys sent to this session's tab would go to its claude process.
+    func isClaudeInFront(_ s: Session) -> Bool {
+        guard let tty = s.tty, let pid = s.claudePID,
+              ProcessUtil.isClaudeRunning(pid, startedAt: s.claudePIDStart) else { return false }
+        return ProcessUtil.isForeground(pid, tty: tty)
+    }
+
     /// Ends claude in each session's tab, closes the tab and removes it from the list.
+    /// A tab that is being used for anything else is left alone.
     func purge(ids: Set<String>) async {
         let targets = sessions.filter { ids.contains($0.id) }
         var failed = 0
+        var skipped = 0
         for s in targets {
             recentlyPurged[s.sessionID] = Date()
-            var claudeStopped = s.state == .ended || s.state == .errored
-            if let pid = s.claudePID, ProcessUtil.isClaudeRunning(pid) {
-                await ProcessUtil.terminate(pid)
-                claudeStopped = true
-            } else if s.claudePID != nil {
-                claudeStopped = true
+            guard await endClaude(in: s) else {
+                recentlyPurged[s.sessionID] = nil
+                skipped += 1
+                continue
             }
             if let tty = s.tty {
-                let closed = await TerminalBridge.closeTab(tty: tty, allowExitFallback: claudeStopped)
+                let closed = await TerminalBridge.closeTab(tty: tty, allowExitFallback: true)
                 if !closed { failed += 1 }
             }
             sessions.removeAll { $0.id == s.id }
         }
         save()
         updateBadge()
-        if failed > 0 {
+        if skipped > 0 {
+            flash("Left \(skipped) tab\(skipped == 1 ? "" : "s") open: something else may be running there. Close \(skipped == 1 ? "it" : "them") yourself, or use Remove from Watch Tower.", seconds: 12)
+        } else if failed > 0 {
             flash("Couldn't close \(failed) tab\(failed == 1 ? "" : "s"). Allow Accessibility for Watch Tower in Settings.")
         }
+    }
+
+    /// Stops the session's claude if it's safe to. Returns true once its tab is safe to close.
+    private func endClaude(in s: Session) async -> Bool {
+        if let pid = s.claudePID, ProcessUtil.isClaudeRunning(pid, startedAt: s.claudePIDStart) {
+            // Never signal a process we can't positively identify.
+            guard let start = s.claudePIDStart else { return false }
+            if let tty = s.tty, !ProcessUtil.isForeground(pid, tty: tty) { return false }
+            await ProcessUtil.terminate(pid, startedAt: start)
+        }
+        guard let tty = s.tty else { return true }
+        // Give claude's own child processes a moment to exit.
+        for _ in 0..<6 {
+            let idle = await Task.detached { ProcessUtil.isIdle(tty: tty) }.value
+            if idle { return true }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        return false
     }
 
     func remove(_ session: Session) {
@@ -599,13 +681,17 @@ final class SessionStore: ObservableObject {
         sessions = state.sessions
         tokenLedger = state.tokenLedger
         recentProjects = state.recentProjects
+        let cutoff = DayKey.string(for: Date().addingTimeInterval(-Double(HistoryStore.retentionDays) * 86400))
+        countedMessages = (state.countedMessages ?? [:]).filter { $0.value >= cutoff }
     }
 
     func save() {
         try? FileManager.default.createDirectory(at: HookInstaller.baseDir, withIntermediateDirectories: true)
-        let state = Persisted(sessions: sessions, tokenLedger: tokenLedger, recentProjects: recentProjects)
+        let state = Persisted(sessions: sessions, tokenLedger: tokenLedger, recentProjects: recentProjects,
+                              countedMessages: countedMessages)
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
         }
         history.flush()
     }
