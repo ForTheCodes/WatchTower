@@ -33,7 +33,7 @@ Watch Tower is a small native Mac app that watches all of them for you:
 - ✋ **Approve, deny or reply** from the panel without leaving what you're doing
 - 📱 **Notifications** on your Mac, and optionally on your phone when you're away from your desk
 - 📊 **Tokens, context, CPU, memory and git** for each session at a glance
-- 🧹 **Purge** closes every finished session in one go
+- 🧹 **Purge** closes the sessions you select, or all finished ones at once
 
 It's a native Mac app with no background services and no account. Nothing leaves your Mac unless you turn on phone alerts.
 
@@ -54,6 +54,8 @@ Every session shows **what it's doing and for how long**: needs approval, finish
 When Claude asks permission, the row shows **the exact command or file** it wants to touch.
 - **Approve** answers Claude's prompt with its highlighted option, *Yes*.
 - **Deny…** takes you to the tab and presses Esc, so you can tell Claude what to do instead.
+
+Approve is disabled if several tool calls are pending or the request is too long to show in full. Nothing is typed into a tab unless Claude is in the foreground there.
 
 Mac notifications take you straight to the tab. Phone alerts (via the free [ntfy](https://ntfy.sh) app) can fire only after you've been away from your Mac for a few minutes.
 
@@ -85,14 +87,14 @@ You can change both global shortcuts in Settings.
 
 <img src="docs/images/summary.png" alt="A daily summary listing each session's prompts, files edited, commands and token totals" width="100%">
 
-See every session's prompts with times, the files it edited, the commands it ran and the tokens it used, for today or any of the last 7 days. **Save it to your Desktop** as Markdown for standups, timesheets or your own notes.
+See every session's prompts with times, the files it edited and how many commands it ran, plus the day's total tokens, for today or any of the last 7 days. **Save it to your Desktop** as Markdown for standups, timesheets or your own notes.
 
 ### And more
 
-- **Start new sessions:** **+** opens a new Terminal tab in a recent project (or any folder) and runs `claude`.
+- **Start new sessions:** **+** opens a new Terminal tab (a new window without Accessibility) in a recent project or any folder, and runs `claude`.
 - **Loop detection:** flags a session that repeats the same tool call over and over.
 - **Crash detection:** notices when `claude` exits without ending its session.
-- **Purge:** one click ends Claude in every finished session and closes its tabs. Your history stays on disk, so `claude --resume` still works.
+- **Purge:** click the circle on ready or finished sessions to select them, or let Purge suggest all finished, ended and crashed ones. After you confirm, it ends Claude and closes each tab, leaving any tab where something else is running. Your conversations stay on disk, so `claude --resume` still works.
 - **Mac stats:** total CPU and memory are always visible at the top of the panel.
 
 <sub>Images are design renders of Watch Tower's interface; the real app can differ slightly in details.</sub>
@@ -110,8 +112,8 @@ See every session's prompts with times, the files it edited, the commands it ran
 ### Build
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/watch-tower.git
-cd watch-tower
+git clone https://github.com/ForTheCodes/WatchTower.git
+cd WatchTower
 ./scripts/build_app.sh --install
 ```
 
@@ -150,7 +152,7 @@ The full guide is in **[HOW_TO_USE.md](HOW_TO_USE.md)**: every feature, phone al
 
 ### Privacy
 
-Everything stays on your Mac, in `~/.watchtower`. There's no analytics, no account and no network access, apart from phone alerts if you turn them on. Those include the session name (by default the project folder name), but never prompts, commands or file contents. Daily history is deleted after 30 days.
+Everything stays on your Mac. Session state and history (including prompts and commands) are in `~/.watchtower`, and your settings are in macOS preferences. There's no analytics, no account and no network access, apart from phone alerts if you turn them on. Those include the session name (by default the project folder name), but never prompts, commands or file contents. Daily history is deleted after 30 days.
 
 ---
 
@@ -160,13 +162,19 @@ Everything stays on your Mac, in `~/.watchtower`. There's no analytics, no accou
 Not yet; this version supports **Terminal.app**. Sessions inside `tmux` are tracked, but Watch Tower can't jump to their tab. Support for other terminals is the top item on the roadmap, and PRs are welcome.
 
 **Will it slow Claude down?**
-No. The hook only writes a small file per event and exits in a few milliseconds.
+Not noticeably. The hook writes a small file per event and typically finishes in under a tenth of a second.
 
 **Do I need an Anthropic API key?**
 No. Watch Tower never talks to Claude or Anthropic; it only watches your local sessions. The cost estimate is optional and uses prices you enter yourself.
 
 **How do I remove it?**
-Choose **Watch Tower → Remove Claude Code Hooks**, quit the app and delete it from Applications. Optionally, `rm -rf ~/.watchtower` removes its data.
+Choose **Watch Tower → Remove Claude Code Hooks**, quit the app and delete it from Applications. To remove its data too:
+
+```bash
+rm -rf ~/.watchtower
+rm -f ~/.claude/settings.json.watchtower-backup
+defaults delete local.watchtower.WatchTower
+```
 
 ---
 
